@@ -1,3 +1,4 @@
+import numpy as np
 import xarray as xar
 
 from yeoda.products.base import ProductDataCube
