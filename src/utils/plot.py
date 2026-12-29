@@ -2,8 +2,10 @@ import datetime
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import xarray as xr
-from matplotlib.colors import ListedColormap
+from matplotlib.colors import ListedColormap, to_rgb
+from matplotlib.dates import DateFormatter
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 
@@ -310,4 +312,83 @@ def plot_hangrichtung(
     ax.set_xlabel("x [km]")
     ax.set_ylabel("y [km]")
     fig.legend(handles=handles, loc="outside lower center", ncols=2, frameon=False)
+    return fig
+
+
+def plot_wassermaske(
+    rgb: np.ndarray, ndsi: xr.DataArray, wasser: xr.DataArray, zusatz: xr.DataArray
+) -> Figure:
+    """Plottet NDSI und Wassermaske im Inntal untereinander
+    Args:
+        rgb: RGB-Array als Hintergrund der Maske
+        ndsi: NDSI desselben Termins
+        wasser: Verwendete Wassermaske (SCL-Klasse 6)
+        zusatz: Pixel, die über NDVI und NDSI zusätzlich als Wasser gelten würden
+    """
+    fig, axs = plt.subplots(
+        2, 1, figsize=(14, 7), sharex=True, sharey=True, layout="constrained"
+    )
+    img = axs[0].imshow(ndsi, cmap="RdBu", vmin=-1, vmax=1, extent=EXTENT_KM)
+    axs[0].set_title("NDSI")
+    fig.colorbar(img, ax=axs[0], label="NDSI")
+
+    bild = rgb * 0.6  # abgedunkelt, damit die Maske besser sichtbar ist
+    handles = []
+    for maske, farbe, name in [
+        (wasser, "#ff00c8", "SCL-Klasse 6 (verwendet)"),
+        (zusatz, "#ffff00", "zusätzlich über NDVI und NDSI (nicht verwendet)"),
+    ]:
+        bild[maske.values] = to_rgb(farbe)
+        flaeche = f"{float(maske.sum()) * 1e-4:.2f}".replace(".", ",")  # 100 m² je Pixel
+        handles.append(Patch(facecolor=farbe, label=f"{name}: {flaeche} km²"))
+
+    axs[1].imshow(bild, extent=EXTENT_KM, interpolation="nearest")
+    axs[1].set_title("Wassermaske")
+    axs[1].set_xlabel("x [km]")
+    axs[1].set_ylim(16.8, 12.8)  # Ausschnitt Inntal
+    axs[1].legend(handles=handles, loc="lower left", framealpha=0.9)
+    for ax in axs:
+        ax.set_ylabel("y [km]")
+    return fig
+
+
+def plot_wetter(
+    temperatur: pd.DataFrame, schneehoehe: pd.Series, termine: list[datetime.date]
+) -> Figure:
+    """Plottet Tagesmitteltemperatur und gemessene Schneehöhe über die Zeit
+    Args:
+        temperatur: Tagesmittel in °C, eine Spalte pro Station (max. 2)
+        schneehoehe: Gemessene Schneehöhe in cm
+        termine: Aufnahmedaten, werden als senkrechte Linien eingezeichnet
+    """
+    fig, axs = plt.subplots(
+        2, 1, figsize=(11, 6.5), sharex=True, height_ratios=[2, 1], layout="constrained"
+    )
+    for name, farbe in zip(temperatur, ["#eb6834", "#2a78d6"], strict=False):
+        axs[0].plot(temperatur[name], color=farbe, linewidth=1.5, label=name)
+    axs[0].axhline(0, color="black", linewidth=0.8)
+    axs[0].set_ylabel("Tagesmittel [°C]")
+    axs[0].legend(loc="upper left", frameon=False)
+
+    axs[1].fill_between(
+        schneehoehe.index, schneehoehe, step="mid", color="#2a78d6", alpha=0.6
+    )
+    axs[1].set_ylabel(f"Schneehöhe [cm]\n{schneehoehe.name}")
+    axs[1].set_ylim(bottom=0)
+
+    for ax in axs:
+        for termin in termine:
+            ax.axvline(pd.Timestamp(termin), color="0.4", linestyle="--", linewidth=1)
+        ax.spines[["top", "right"]].set_visible(False)
+    for termin in termine:
+        axs[0].annotate(
+            f"{termin:%d.%m.}",
+            (pd.Timestamp(termin), 1),
+            xycoords=("data", "axes fraction"),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+        )
+    axs[1].set_xlim(temperatur.index[0], temperatur.index[-1])
+    axs[1].xaxis.set_major_formatter(DateFormatter("%d.%m."))
     return fig

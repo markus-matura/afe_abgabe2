@@ -46,9 +46,21 @@ from utils.plot import (
     plot_indizes,
     plot_indizes_termine,
     plot_klassen,
-    plot_maske,
+    plot_wassermaske,
+    plot_wetter,
 )
 from utils.terrain import hangmasken, schneeanteil
+
+
+from geopathfinder.folder_naming import build_smarttree
+from geopathfinder.naming_conventions.sgrt_naming import SgrtFilename
+from afe.add_ons import TMENPLIADataCube
+from matplotlib.colors import ListedColormap
+from matplotlib.patches import Patch
+
+from pathlib import Path
+from urllib.request import urlretrieve
+
 
 # %% Setup
 DATA_PATH: str = "../../data/afe_aoi"
@@ -87,23 +99,22 @@ print(f"{len(inventory_s2)} Dateien, {inventory_s2['time'].nunique()} Termine") 
 #
 
 # %% [markdown]
-# # Aufgabe 1: Schneekartierung mit Sentinel-2
-# In dieser Aufgabe wird die Schneebedeckung mittels NDSI und NDVI klassifiziert.
 #
-# # # **Gewähltes Gebiet:**
+# ## **Gewähltes Gebiet:**
 #
 # | Parameter | Wert |
 # |---|---|
 # | Tile | E048N015T1 (Equi7Grid EU, 10 m) |
-# | Ausschnitt | Pixel x 8000–10000, y 2000–4000 (20 × 20 km) |
+# | Ausschnitt | 20 × 20 km (2000 × 2000 Pixel), im vollen Tile Pixel x 8000–10000, y 2000–4000 |
 # | Region | Inntal um Innsbruck mit den nördlich angrenzenden Bergketten |
-# | Höhe | 596–2725 m, Median-Neigung 21° |
+# | Höhe | 595–2738 m, Median-Neigung 23° |
 # | Jahr | 2019 |
-# | Sentinel-2 (wolkenfrei) | 13.02., 28.02., 23.03., 07.04., 19.04., 02.05., 24.05., 03.06., 13.06., 26.06., 28.06., 23.07. |
-# | Sentinel-1 Orbits | 117 (ascending, 76 % PLIA 20–60°), 168 (descending, 74 %) |
-
+# | Sentinel-2, Schneeklassifizierung | 13.02., 23.03., 19.04., 24.05., 13.06. |
+# | Sentinel-2, Wassermaske | 27.08. |
+# | Sentinel-1 | Orbit 117 (ascending), 86 % der Fläche mit PLIA 20–80° |
 #
-# # AOI und Höhenmodell
+#
+# ## Höhenmodell
 # In diesesm Abschnitt wird das AOI und das Höhenmodell geladen und geplottet. Zusätzlich wird beim Höhenmodell eine Schummerung verwendet um
 # die Höhenunterschieder besser erkennen zu können.
 
@@ -136,13 +147,67 @@ plt.show()
 fig_aoi.savefig("../../result/Task1/plots/aoi.png")
 
 # %% [markdown]
+# ## PLIA des AOIS
+#
+# In diesesm Abschnitt wir der PLAI des Gebietes geplottet. Die folgende Abbilung zeigt gut dass das Gebiet für die Detektion der Schneeschmelze gut geeignet ist. Der Bereich um 1500-2000m wo auf den Bergen viel Schnee verschwindet hat noch genug unmaskierte Fläche. Zudem ist das Inntal komplett nutzbar
+
+# %%
+
+ORBIT: int = 117
+
+tree_plia = build_smarttree(
+    f"{DATA_PATH}/sentinel1/parameters/EU010M",
+    ["tile", "quantity"],
+    register_file_pattern="^[^Q].*.tif",
+)
+dc_plia = TMENPLIADataCube(
+    filepaths=tree_plia.file_register,
+    dimensions=["relative_orbit", "tile"],
+    filename_class=SgrtFilename,
+)
+dc_plia.filter_by_dimension(ORBIT, name="relative_orbit", inplace=True)
+plia = dc_plia.load_by_pixels(0, 0, 2000, 2000, dtype="xarray")["1"].values[0]
+
+
+PLIA_MIN: int = 20
+PLIA_MAX: int = 80
+plia_ok = (plia >= PLIA_MIN) & (plia <= PLIA_MAX)
+
+
+
+extent = (0, 20, 20, 0)
+
+fig_plia, ax = plt.subplots(figsize=(8, 7), layout="constrained")
+ax.imshow(hillshade, cmap="Greys_r", extent=extent)
+img = ax.imshow(plia, cmap="viridis", vmin=0, vmax=90, alpha=0.6, extent=extent)
+
+# maskierte Flächen rot darüberlegen
+ax.imshow(
+    np.ma.masked_where(plia_ok, plia_ok),
+    cmap=ListedColormap(["red"]),
+    interpolation="nearest",
+    extent=extent,
+)
+
+fig_plia.colorbar(img, ax=ax, label="PLIA [°]", shrink=0.85)
+ax.legend(
+    handles=[Patch(color="red", label=f"maskiert (< {PLIA_MIN}° oder > {PLIA_MAX}°)")],
+    loc="lower left",
+)
+ax.set_title(f"PLIA, Orbit {ORBIT}")
+ax.set_xlabel("x [km]")
+ax.set_ylabel("y [km]")
+plt.show()
+
+# %% [markdown]
 # Die Plots zeigen, warum sich das AOI gut eignet: TO-DO gehört noch geändert
 #
 # - **Höhenunterschied:** Das Gebiet reicht vom Inntal (ca. 600 m) bis auf ca. 2700 m. Im März ist das Tal schon
 #   weitgehend schneefrei, oben liegt noch Schnee. So kann man den Rückgang der Schneedecke gut beobachten.
-# - **Nord- und Südhänge:** Beide kommen im Gebiet nebeneinander vor und können direkt verglichen werden.
-# - **SAR-Daten:** Etwa drei Viertel der Fläche haben einen günstigen Einfallswinkel (PLIA 20–60°) und sind damit
+# - **Nord- und Südhänge:** Beide kommen im Gebiet nebeneinander vor und können direkt verglichen werden. (siehe unten)
+# - **SAR-Daten:** Etwa drei Viertel der Fläche haben einen günstigen Einfallswinkel (PLIA 20–80°) und sind damit
 #   für Aufgabe 2 gut auswertbar
+
 # %% [markdown]
 # ## Darstellung der gewählten Timesteps
 #
@@ -184,6 +249,9 @@ plt.show()
 
 
 # %% [markdown]
+# # Aufgbae 1:
+#
+#
 # ## Histogramme von NDVI und NDSI
 # Um einen Überblick über das Verhalten von NDVI und NDSI bei unterschiedlicher Schneebedeckung zu bekommen, werden
 # die Histogramme beider Indizes für die 5 Termine geplottet. Die gestrichelten Linien zeigen die gewählten Grenzwerte.
@@ -250,13 +318,24 @@ scl_wasser = dc_wasser.filter_by_dimension("SCL", name="var_name").load_by_pixel
 )["1"]
 wasser = scl_wasser.sel(time=WASSER_DATE, drop=True) == 6
 
+# %% [markdown]
+# Der Inn hat wie Schnee einen hohen NDSI und würde ohne Maske als Schnee klassifiziert. Verwendet wird nur die
+# SCL-Maske (pink). Eine Erweiterung über NDVI < 0,2 und NDSI > 0 unter 1000 m (gelb) ergänzt zwar Uferpixel, erfasst
+# aber auch bebaute Flächen in Innsbruck. Daher wird nur der NDSI als Merkmal für die Maske verwendet
+
 # %%
-# Wassermaske auf dem RGB desselben Termins
+# Vergleich der Wassermaske mit einer Erweiterung über NDVI und NDSI
 data_wasser = dc_wasser.load_available_bands_by_pixels(0, 0, AOI_SIZE, AOI_SIZE)
-fig_wasser = plot_maske(
+szene_wasser = data_wasser.sel(time=WASSER_DATE, drop=True)
+ndsi_wasser = calc_ndsi(szene_wasser["B03"], szene_wasser["B11"])
+ndvi_wasser = calc_ndvi(szene_wasser["B08"], szene_wasser["B04"])
+zusatz_wasser = (ndvi_wasser < 0.2) & (ndsi_wasser > 0) & (dem < 1000) & ~wasser
+
+fig_wasser = plot_wassermaske(
     komposit(data_wasser, WASSER_DATE, ["B04", "B03", "B02"], 0.3),
+    ndsi_wasser,
     wasser,
-    f"Wassermaske (SCL-Klasse 6, pink) auf RGB, {WASSER_DATE:%d.%m.%Y}",
+    zusatz_wasser,
 )
 fig_wasser.savefig("../../result/Task1/plots/wassermaske.png", dpi=200)
 plt.show()
@@ -315,3 +394,77 @@ anteile_hang = pd.concat(
 ).round(1)
 anteile_hang.to_csv("../../result/Task1/calc/schneeanteil_hang.csv")
 anteile_hang
+
+# %% [markdown]
+# Die obige Tabelle zeigt, dass die Schneeschmelze am Sündhang früher einsetzt. Dies macht auch Sinn, dass diese mehr Sonne abgekommen. (Schöner ins Protokoll schreibem)
+
+# %% [markdown]
+# ## Vergleich mit Wetterdaten
+# In diesen Abschnitt werden von GeoSphere zwei Datensätze zur Plausibilitätsprüfung genutz:
+# - SNOWGRID: EIn Modell welches eine flächige Schneekarte bereitstellt
+# -  Staionsmessung für Temperatur und die gemessen Schneehöhe im Tal.
+#
+# ### Snowgrid
+
+# %%
+SNOWGRID_PATH = Path("../../data/snowgrid_2019.nc")
+url = (
+    "https://dataset.api.hub.geosphere.at/v1/grid/historical/snowgrid_cl-v2-1d-1km"
+    "?parameters=snow_depth,swe_tot"
+    "&start=2019-01-01&end=2019-07-31"
+    "&bbox=47.20,11.27,47.43,11.60"
+    "&output_format=netcdf"
+)
+if not SNOWGRID_PATH.exists():
+    urlretrieve(url, SNOWGRID_PATH)
+
+snowgrid = xar.open_dataset(SNOWGRID_PATH)
+snowgrid
+
+# %%
+schnee = snowgrid["snow_depth"].sel(time=pd.to_datetime(TERMINE))
+schnee.plot(col="time", cmap="Blues", vmin=0, vmax=2.5)
+plt.show()
+
+# %% [markdown]
+# Zum Vergleich wurde das Schneemodell SNOWGRID-CL (GeoSphere Austria, 1 km) herangezogen. Das räumliche Muster und der zeitliche Verlauf stimmen qualitativ gut überein: Das Tal ist ab März schneefrei, danach zieht sich die Schneedecke in die Hochlagen zurück. Wegen der groben Auflösung und weil SNOWGRID ein Modell ist, wurde auf einen quantitativen Vergleich verzichtet.
+
+# %% [markdown]
+# ### Messstationen
+# Tageswerte von GeoSphere Austria (Datensatz klima-v2-1d) für eine Station im Tal und eine am Berg:
+# - Innsbruck Universität (578 m): Temperatur und Schneehöhe
+# - Patscherkofel (2251 m, knapp südlich des AOI): Temperatur, die Schneehöhe wird hier nicht gemessen
+
+# %%
+WETTER_PATH = Path("../../data/wetter_2019.csv")
+STATIONEN = {39: "Innsbruck Universität (578 m)", 196: "Patscherkofel (2251 m)"}
+url_wetter = (
+    "https://dataset.api.hub.geosphere.at/v1/station/historical/klima-v2-1d"
+    "?parameters=tl_mittel,sh_manu&station_ids=39,196"
+    "&start=2019-01-01&end=2019-07-31&output_format=csv"
+)
+if not WETTER_PATH.exists():
+    urlretrieve(url_wetter, WETTER_PATH)
+
+wetter = pd.read_csv(WETTER_PATH, parse_dates=["time"])
+wetter["time"] = wetter["time"].dt.tz_localize(None)
+temperatur = wetter.pivot(index="time", columns="station", values="tl_mittel")
+temperatur = temperatur[list(STATIONEN)].rename(columns=STATIONEN)
+
+schneehoehe = wetter[wetter["station"] == 39].set_index("time")["sh_manu"]
+schneehoehe = schneehoehe.clip(lower=0).rename("Innsbruck")  # -1 bedeutet kein Schnee
+
+# %%
+fig_wetter = plot_wetter(temperatur, schneehoehe, TERMINE)
+fig_wetter.savefig("../../result/Task1/plots/wetter.png", dpi=200)
+plt.show()
+
+# %%
+# Messwerte an den 5 Terminen
+wetter_termine = temperatur.join(schneehoehe.rename("Schneehöhe Innsbruck [cm]")).loc[
+    pd.to_datetime(TERMINE)
+]
+wetter_termine.to_csv("../../result/Task1/calc/wetter_termine.csv")
+wetter_termine
+
+# %%
