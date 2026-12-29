@@ -460,10 +460,15 @@ fig_wetter.savefig("../../result/Task1/plots/wetter.png", dpi=200)
 plt.show()
 
 # %%
-# Messwerte an den 5 Terminen
-wetter_termine = temperatur.join(schneehoehe.rename("Schneehöhe Innsbruck [cm]")).loc[
-    pd.to_datetime(TERMINE)
-]
+# Messwerte an den 5 Terminen, Innsbruck mit zwei Unterspalten
+wetter_termine = pd.DataFrame(
+    {
+        ("Patscherkofel (2251 m)", "Temperatur [°C]"): temperatur[STATIONEN[196]],
+        ("Innsbruck (578 m)", "Temperatur [°C]"): temperatur[STATIONEN[39]],
+        ("Innsbruck (578 m)", "Schneehöhe [cm]"): schneehoehe,
+    }
+).loc[pd.to_datetime(TERMINE)]
+wetter_termine.index = [f"{t:%d.%m.%Y}" for t in TERMINE]
 wetter_termine.to_csv("../../result/Task1/calc/wetter_termine.csv")
 wetter_termine
 
